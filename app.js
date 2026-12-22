@@ -355,7 +355,7 @@ function applyMathPreset(kind) {
     document.getElementById('genCount').value = '5';
     document.getElementById('genMaxOverlap').value = '0';
     document.getElementById('genMinPattern').value = '0';
-    document.getElementById('genMinEv').value = '75';
+    document.getElementById('genMinEv').value = '70';
     document.getElementById('genAcMin').value = '6';
     state.genOptimizeBanner = '<strong>5게임 완전분산(30수 · 0-Overlap) + 실측 EV 적용:</strong> 게임 간 중복을 0으로 차단해 매주 5등↑ 최소 1건 적중률 이론 최대치(11.87%)를 달성하고, 1,241회차 실측 몰림이 적은 번호를 우선 배치했습니다.';
   } else if (kind === 'disjoint7') {
@@ -363,7 +363,7 @@ function applyMathPreset(kind) {
     document.getElementById('genCount').value = '7';
     document.getElementById('genMaxOverlap').value = '0';
     document.getElementById('genMinPattern').value = '0';
-    document.getElementById('genMinEv').value = '75';
+    document.getElementById('genMinEv').value = '70';
     document.getElementById('genAcMin').value = '6';
     state.genOptimizeBanner = '<strong>7게임 완전분산(42수 · 0-Overlap) + 실측 EV 적용:</strong> 45개 중 42개 번호를 중복 없이 커버해 매주 5등↑ 최소 1건 적중률 16.70%(약 6주에 1회)를 구현했습니다.';
   } else if (kind === 'blueocean') {
@@ -377,6 +377,7 @@ function applyMathPreset(kind) {
   }
   updateStrategyHelp();
   handleGeneratePortfolio(true);
+  document.getElementById('genResultArea')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 
 function handleGeneratePortfolio(fromWeeklyOptimizer = false) {
