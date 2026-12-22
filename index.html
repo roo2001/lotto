@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0e1116">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=42">
 </head>
 <body>
 
@@ -472,7 +472,7 @@
         </div>
         <div id="ticketMsg"></div>
         <div id="ticketSummary" style="margin:12px 0"></div>
-        <div id="ticketList" style="max-height:360px;overflow-y:auto"></div>
+        <div id="ticketList" style="max-height:440px;overflow-y:auto"></div>
         <div style="margin-top:12px">
           <button class="btn btn-danger-outline btn-sm" onclick="clearAllTickets()">저장 번호 전체 삭제</button>
         </div>
@@ -504,12 +504,14 @@
         <div id="recentDrawsBox" style="max-height:260px;overflow-y:auto"></div>
       </div>
     </div>
+
+    <div id="weeklyReviewCard" class="card" style="margin-top:18px"></div>
   </section>
 
 </main>
 
-<script src="engine.js"></script>
-<script src="wheels.js"></script>
-<script src="app.js"></script>
+<script src="engine.js?v=42"></script>
+<script src="wheels.js?v=42"></script>
+<script src="app.js?v=42"></script>
 </body>
 </html>

@@ -18,7 +18,10 @@ const state = {
   wheelSel: new Set(),
   lastWheelTickets: [],
   showWheelOmr: false,
-  valSel: new Set()
+  valSel: new Set(),
+  ticketFilter: 'all',
+  reviewRound: null,
+  genOptimizeBanner: ''
 };
 
 // ─────────────────────────────────────────────
@@ -36,8 +39,32 @@ function renderBall(n, sm = false) {
   return `<span class="ball ${sm ? 'ball-sm' : ''} ${getBallClass(n)}">${n}</span>`;
 }
 
+function renderBallXs(n, isBonus = false) {
+  const bonusCls = isBonus ? ' ball-bonus-hit' : '';
+  return `<span class="ball ball-xs ${getBallClass(n)}${bonusCls}"${isBonus ? ' title="보너스 번호"' : ''}>${n}</span>`;
+}
+
 function renderBalls(nums, sm = false) {
   return nums.map(n => renderBall(n, sm)).join('');
+}
+
+function renderBallsWithHits(nums, winNums, bonus, sm = true) {
+  if (!Array.isArray(winNums) || winNums.length !== 6) {
+    return renderBalls(nums, sm);
+  }
+  const winSet = new Set(winNums.map(Number));
+  const bonusNum = Number(bonus);
+  return nums.map(raw => {
+    const n = Number(raw);
+    const smCls = sm ? 'ball-sm ' : '';
+    if (winSet.has(n)) {
+      return `<span class="ball ${smCls}${getBallClass(n)} ball-hit" title="당첨번호 일치">${n}<i class="ball-mark">✓</i></span>`;
+    }
+    if (bonusNum && n === bonusNum) {
+      return `<span class="ball ${smCls}${getBallClass(n)} ball-bonus-hit" title="보너스 번호 일치">${n}<i class="ball-mark ball-mark-bonus">B</i></span>`;
+    }
+    return `<span class="ball ${smCls}${getBallClass(n)} ball-miss" title="미일치">${n}</span>`;
+  }).join('');
 }
 
 function loadLocalDraws() {
@@ -319,7 +346,8 @@ function sendNumbersToGeneratorFixed(nums) {
   switchTab(1);
 }
 
-function handleGeneratePortfolio() {
+function handleGeneratePortfolio(fromWeeklyOptimizer = false) {
+  if (!fromWeeklyOptimizer) state.genOptimizeBanner = '';
   const opts = {
     strategy: document.getElementById('genStrategy').value,
     gameCount: Number(document.getElementById('genCount').value),
@@ -367,7 +395,12 @@ function renderGenResult(res) {
     `).join('');
   }
 
+  const optNotice = state.genOptimizeBanner
+    ? `<div class="notice notice-ok" style="margin-bottom:12px">${state.genOptimizeBanner}</div>`
+    : '';
+
   area.innerHTML = `<div class="card">
+    ${optNotice}
     <div class="card-header">
       <div>
         <div class="card-title">생성 포트폴리오 (${res.games.length}게임)</div>
@@ -969,6 +1002,60 @@ async function checkAllTickets() {
   renderTicketsView();
 }
 
+function setTicketFilter(mode) {
+  state.ticketFilter = mode === 'win' ? 'win' : 'all';
+  renderTicketsView();
+}
+
+function setReviewRound(roundVal) {
+  state.reviewRound = Number(roundVal) || null;
+  renderWeeklyReviewView(loadTickets());
+}
+
+function resolveTicketDrawInfo(t) {
+  if (t.result && Array.isArray(t.result.winNums) && t.result.winNums.length === 6) {
+    return {
+      nums: t.result.winNums.map(Number),
+      bonus: Number(t.result.bonus),
+      date: t.result.winDate || (state.drawsMap[t.round] ? state.drawsMap[t.round].date : '')
+    };
+  }
+  const d = state.drawsMap[t.round];
+  if (d && Array.isArray(d.nums) && d.nums.length === 6) {
+    return { nums: d.nums.map(Number), bonus: Number(d.bonus), date: d.date || '' };
+  }
+  return null;
+}
+
+function evaluateTicketDisplay(t) {
+  const drawInfo = resolveTicketDrawInfo(t);
+  if (!drawInfo) {
+    return {
+      checked: false,
+      isWin: false,
+      rank: -1,
+      matches: 0,
+      bonusHit: false,
+      grade: t.result ? t.result.grade : '미확인',
+      drawInfo: null
+    };
+  }
+  const winSet = new Set(drawInfo.nums);
+  const matches = t.nums.filter(n => winSet.has(Number(n))).length;
+  const bonusHit = t.nums.some(n => Number(n) === drawInfo.bonus);
+  const rank = LottoEngine.gradeTicket(t.nums, drawInfo.nums, drawInfo.bonus);
+  const labels = { 1: '1등', 2: '2등', 3: '3등', 4: '4등', 5: '5등', 0: '낙첨' };
+  return {
+    checked: true,
+    isWin: rank >= 1 && rank <= 5,
+    rank,
+    matches,
+    bonusHit,
+    grade: labels[rank] || '낙첨',
+    drawInfo
+  };
+}
+
 function renderTicketsView() {
   const tickets = loadTickets();
   const listEl = document.getElementById('ticketList');
@@ -978,30 +1065,464 @@ function renderTicketsView() {
   if (!tickets.length) {
     sumEl.innerHTML = '';
     listEl.innerHTML = '<div class="notice">저장된 번호가 없습니다. 스마트 생성이나 축약 휠링에서 저장해 보세요.</div>';
+    renderWeeklyReviewView([]);
     return;
   }
 
-  const checked = tickets.filter(t => t.result && t.result.winNums && t.result.winNums.length === 6);
-  const wins = checked.filter(t => t.result.grade !== '낙첨');
-  sumEl.innerHTML = `<div class="btn-row">
-    <span class="badge">총 ${tickets.length}게임 저장</span>
-    <span class="badge badge-accent">확인 완료 ${checked.length}게임</span>
-    <span class="badge badge-ok">당첨 ${wins.length}게임</span>
+  const enriched = tickets.map((t, idx) => ({ t, idx, info: evaluateTicketDisplay(t) }));
+  const checked = enriched.filter(x => x.info.checked);
+  const wins = checked.filter(x => x.info.isWin);
+
+  if (state.ticketFilter === 'win' && wins.length === 0) {
+    state.ticketFilter = 'all';
+  }
+
+  sumEl.innerHTML = `<div class="ticket-summary-bar">
+    <div class="btn-row">
+      <span class="badge">총 ${tickets.length}게임 저장</span>
+      <span class="badge badge-accent">확인 완료 ${checked.length}게임</span>
+      <span class="badge badge-ok">당첨 ${wins.length}게임</span>
+    </div>
+    <div class="filter-pill-group">
+      <button type="button" class="filter-pill ${state.ticketFilter === 'all' ? 'active' : ''}" onclick="setTicketFilter('all')">전체 보기 (${tickets.length})</button>
+      <button type="button" class="filter-pill ${state.ticketFilter === 'win' ? 'active-ok' : ''}" onclick="setTicketFilter('win')">당첨만 보기 (${wins.length})</button>
+    </div>
   </div>`;
 
-  const indexed = tickets.map((t, idx) => ({ t, idx })).sort((a, b) => b.t.round - a.t.round);
-  listEl.innerHTML = indexed.map(({ t, idx }) => {
-    const r = t.result;
-    const badgeCls = !r ? '' : r.grade === '낙첨' || r.grade === '미추첨/조회불가' ? '' : 'badge-ok';
-    return `<div class="combo-row">
-      <span class="combo-idx">제${t.round}회</span>
-      <div class="combo-balls">${renderBalls(t.nums, true)}</div>
-      <div class="combo-metrics">
-        <span class="badge ${badgeCls}">${r ? `${r.grade} (${r.matches}개)` : '미확인'}</span>
-        <button class="btn btn-ghost btn-sm" onclick="deleteTicket(${idx})">삭제</button>
+  const visible = state.ticketFilter === 'win' ? enriched.filter(x => x.info.isWin) : enriched;
+  if (!visible.length) {
+    listEl.innerHTML = '<div class="notice">당첨된 게임이 없습니다. [전체 보기]로 전환해 모든 저장 번호를 확인하세요.</div>';
+    renderWeeklyReviewView(tickets);
+    return;
+  }
+
+  // 회차별 그룹화 (최신 회차 우선, 회차 내 당첨 게임 우선 정렬)
+  const roundGroups = new Map();
+  visible.forEach(item => {
+    const r = Number(item.t.round) || 0;
+    if (!roundGroups.has(r)) roundGroups.set(r, []);
+    roundGroups.get(r).push(item);
+  });
+
+  const sortedRounds = [...roundGroups.keys()].sort((a, b) => b - a);
+  const htmlBlocks = sortedRounds.map(round => {
+    const items = roundGroups.get(round).sort((a, b) => {
+      const ra = a.info.isWin ? a.info.rank : 99;
+      const rb = b.info.isWin ? b.info.rank : 99;
+      if (ra !== rb) return ra - rb;
+      if (b.info.matches !== a.info.matches) return b.info.matches - a.info.matches;
+      if (Number(b.info.bonusHit) !== Number(a.info.bonusHit)) return Number(b.info.bonusHit) - Number(a.info.bonusHit);
+      return a.idx - b.idx;
+    });
+
+    const sampleDraw = items[0].info.drawInfo;
+    const roundWinCount = items.filter(x => x.info.isWin).length;
+    const headerHtml = sampleDraw
+      ? `<div class="round-win-bar">
+          <div class="round-win-label">
+            <span>제${round}회 당첨번호</span>
+            ${sampleDraw.date ? `<span class="card-meta">${sampleDraw.date}</span>` : ''}
+            ${roundWinCount > 0 ? `<span class="badge badge-ok">당첨 ${roundWinCount}건</span>` : ''}
+          </div>
+          <div class="round-win-balls">
+            ${sampleDraw.nums.map(n => renderBallXs(n, false)).join('')}
+            <span style="font-size:11px;color:var(--text-muted);margin:0 3px">+</span>
+            ${renderBallXs(sampleDraw.bonus, true)}
+          </div>
+        </div>`
+      : `<div class="round-win-bar">
+          <div class="round-win-label">
+            <span>제${round}회</span>
+            <span class="card-meta">미추첨 · 추첨 후 자동 대조</span>
+          </div>
+        </div>`;
+
+    const rowsHtml = items.map(({ t, idx, info }) => {
+      const badgeCls = info.isWin ? 'badge-ok' : (info.checked && info.matches >= 2 ? 'badge-accent' : '');
+      const matchDetail = info.checked
+        ? `${info.grade} (${info.matches}개${info.bonusHit ? '+B' : ''})`
+        : info.grade;
+      const ballsHtml = info.drawInfo
+        ? renderBallsWithHits(t.nums, info.drawInfo.nums, info.drawInfo.bonus, true)
+        : renderBalls(t.nums, true);
+      return `<div class="combo-row ${info.isWin ? 'row-win' : ''}">
+        <span class="combo-idx">제${t.round}회</span>
+        <div class="combo-balls">${ballsHtml}</div>
+        <div class="combo-metrics">
+          <span class="badge ${badgeCls}">${matchDetail}</span>
+          <button class="btn btn-ghost btn-sm" onclick="deleteTicket(${idx})">삭제</button>
+        </div>
+      </div>`;
+    }).join('');
+
+    return headerHtml + rowsHtml;
+  });
+
+  listEl.innerHTML = htmlBlocks.join('');
+  renderWeeklyReviewView(tickets);
+}
+
+// ─────────────────────────────────────────────
+// 주간 포트폴리오 복기 진단 & 다음 주 최적화 연동
+// ─────────────────────────────────────────────
+function analyzeWeeklyPortfolio(tickets, targetRound) {
+  const games = tickets.filter(t => Number(t.round) === Number(targetRound));
+  const n = games.length;
+  const draw = resolveTicketDrawInfo({ round: targetRound, result: games[0] && games[0].result });
+  const winSet = draw ? new Set(draw.nums) : new Set();
+
+  const freq = new Array(46).fill(0);
+  const zoneCounts = [0, 0, 0, 0, 0];
+  let sumTotal = 0;
+  let oddTotal = 0;
+  let high32Total = 0;
+  let evTotal = 0;
+  let patTotal = 0;
+  let winGames = 0;
+  let totalMainHits = 0;
+  let totalBonusHits = 0;
+
+  games.forEach(g => {
+    const nums = g.nums.map(Number);
+    nums.forEach(num => {
+      if (num >= 1 && num <= 45) freq[num]++;
+      if (num <= 10) zoneCounts[0]++;
+      else if (num <= 20) zoneCounts[1]++;
+      else if (num <= 30) zoneCounts[2]++;
+      else if (num <= 40) zoneCounts[3]++;
+      else zoneCounts[4]++;
+      if (num >= 32) high32Total++;
+    });
+    sumTotal += nums.reduce((a, b) => a + b, 0);
+    oddTotal += nums.filter(x => x % 2 !== 0).length;
+
+    const evRes = LottoEngine.evaluateCombo(nums, state.context);
+    evTotal += evRes.evScore;
+    patTotal += evRes.patternScore;
+
+    if (draw) {
+      const m = nums.filter(x => winSet.has(x)).length;
+      const b = nums.includes(draw.bonus);
+      const rk = LottoEngine.gradeTicket(nums, draw.nums, draw.bonus);
+      totalMainHits += m;
+      if (b) totalBonusHits++;
+      if (rk >= 1 && rk <= 5) winGames++;
+    }
+  });
+
+  let uniqueCount = 0;
+  const uncovered = [];
+  for (let num = 1; num <= 45; num++) {
+    if (freq[num] > 0) uniqueCount++;
+    else uncovered.push(num);
+  }
+
+  let pairCount = 0;
+  let overlapSum = 0;
+  let maxOverlap = 0;
+  for (let i = 0; i < n; i++) {
+    const sA = new Set(games[i].nums.map(Number));
+    for (let j = i + 1; j < n; j++) {
+      let ov = 0;
+      games[j].nums.forEach(x => { if (sA.has(Number(x))) ov++; });
+      overlapSum += ov;
+      if (ov > maxOverlap) maxOverlap = ov;
+      pairCount++;
+    }
+  }
+
+  const repeatThreshold = Math.max(3, Math.ceil(n * 0.25));
+  const overConcentrated = [];
+  for (let num = 1; num <= 45; num++) {
+    if (freq[num] >= repeatThreshold) {
+      overConcentrated.push({
+        num,
+        count: freq[num],
+        pct: Math.round((freq[num] / n) * 100),
+        isHit: winSet.has(num)
+      });
+    }
+  }
+  overConcentrated.sort((a, b) => b.count - a.count || a.num - b.num);
+
+  // 반복 번호가 임계치 미만이어도 2회 이상 중복된 상위 번호 집계
+  const topRepeated = [];
+  for (let num = 1; num <= 45; num++) {
+    if (freq[num] >= 2) {
+      topRepeated.push({ num, count: freq[num], pct: Math.round((freq[num] / n) * 100), isHit: winSet.has(num) });
+    }
+  }
+  topRepeated.sort((a, b) => b.count - a.count || a.num - b.num);
+
+  const totalBalls = Math.max(1, n * 6);
+  const zonePcts = zoneCounts.map(c => Number(((c / totalBalls) * 100).toFixed(1)));
+  const drawZones = [0, 0, 0, 0, 0];
+  let drawSum = 0;
+  let drawOdds = 0;
+  let drawHigh32 = 0;
+  if (draw) {
+    draw.nums.forEach(num => {
+      if (num <= 10) drawZones[0]++;
+      else if (num <= 20) drawZones[1]++;
+      else if (num <= 30) drawZones[2]++;
+      else if (num <= 40) drawZones[3]++;
+      else drawZones[4]++;
+      drawSum += num;
+      if (num % 2 !== 0) drawOdds++;
+      if (num >= 32) drawHigh32++;
+    });
+  }
+
+  return {
+    round: Number(targetRound),
+    gameCount: n,
+    draw,
+    uniqueCount,
+    coveragePct: Number(((uniqueCount / 45) * 100).toFixed(1)),
+    uncovered,
+    avgOverlap: pairCount ? Number((overlapSum / pairCount).toFixed(2)) : 0,
+    maxOverlap,
+    avgEv: n ? Math.round(evTotal / n) : 0,
+    avgPattern: n ? Math.round(patTotal / n) : 0,
+    avgSum: n ? Number((sumTotal / n).toFixed(1)) : 0,
+    avgOdds: n ? Number((oddTotal / n).toFixed(2)) : 0,
+    high32Pct: Number(((high32Total / totalBalls) * 100).toFixed(1)),
+    zoneCounts,
+    zonePcts,
+    drawZones,
+    drawSum,
+    drawOdds,
+    drawHigh32Pct: draw ? Number(((drawHigh32 / 6) * 100).toFixed(1)) : 0,
+    winGames,
+    totalMainHits,
+    totalBonusHits,
+    avgHits: n ? Number((totalMainHits / n).toFixed(2)) : 0,
+    overConcentrated,
+    topRepeated: topRepeated.slice(0, 8),
+    repeatThreshold
+  };
+}
+
+function renderWeeklyReviewView(tickets) {
+  const el = document.getElementById('weeklyReviewCard');
+  if (!el) return;
+
+  if (!tickets || !tickets.length) {
+    el.innerHTML = `<div class="card-header">
+      <div>
+        <div class="card-title">주간 포트폴리오 복기 · 다음 주 최적화 진단</div>
+        <div class="card-meta">저장된 번호가 쌓이면 회차별 45개 커버리지·중복도·군집회피(EV)를 자동 진단합니다.</div>
       </div>
-    </div>`;
+    </div>
+    <div class="notice">먼저 번호를 저장하거나 [스마트 생성]에서 포트폴리오를 생성·저장하면 주간 복기 진단이 활성화됩니다.</div>`;
+    return;
+  }
+
+  const rounds = [...new Set(tickets.map(t => Number(t.round)).filter(Boolean))].sort((a, b) => b - a);
+  if (!rounds.length) return;
+
+  // 기본 대상: 가장 최근에 실제 당첨번호가 존재하는 회차, 없으면 최신 저장 회차
+  if (!state.reviewRound || !rounds.includes(state.reviewRound)) {
+    const latestChecked = rounds.find(r => Boolean(state.drawsMap[r]));
+    state.reviewRound = latestChecked || rounds[0];
+  }
+
+  const m = analyzeWeeklyPortfolio(tickets, state.reviewRound);
+  const covCls = m.coveragePct >= 75 ? 'text-ok' : (m.coveragePct >= 55 ? 'text-accent' : 'text-warn');
+  const covVerdict = m.coveragePct >= 75 ? '분산 우수 (75% 이상)' : (m.coveragePct >= 55 ? '보통 (확장 여지 있음)' : '편중 주의 (커버리지 보강 필요)');
+  const ovCls = m.avgOverlap <= 1.3 ? 'text-ok' : (m.avgOverlap <= 1.9 ? 'text-accent' : 'text-warn');
+  const ovVerdict = m.gameCount <= 1 ? '단일 게임' : (m.avgOverlap <= 1.3 ? '중복 최소 (효율 우수)' : (m.avgOverlap <= 1.9 ? '적정 수준' : '중복 과다 (최대 중복 제한 권장)'));
+  const evCls = m.avgEv >= 80 ? 'text-ok' : (m.avgEv >= 65 ? 'text-accent' : 'text-warn');
+  const evVerdict = m.avgEv >= 80 ? '당첨 시 분할 회피 우수' : (m.avgEv >= 65 ? '보통 (생일·패턴 편중 일부 존재)' : '인기 패턴 비중 높음 (EV 개선 권장)');
+
+  const zoneLabels = ['1~10', '11~20', '21~30', '31~40', '41~45'];
+  const theoryZonePcts = [22.2, 22.2, 22.2, 22.2, 11.1];
+  const weakZones = zoneLabels.filter((_, i) => m.zonePcts[i] < theoryZonePcts[i] * 0.55);
+
+  const insights = [];
+  if (m.overConcentrated.length > 0) {
+    const topStr = m.overConcentrated.slice(0, 4).map(x => `${x.num}번(${x.count}회·${x.pct}%)`).join(', ');
+    insights.push(`<li><strong>과집중 번호 감지:</strong> ${topStr}이 전체 ${m.gameCount}게임 중 높은 비중으로 반복되었습니다. 특정 번호 쏠림은 전체 45개 커버리지를 낮춰 체감 적중률(5·4등)을 떨어뜨립니다.</li>`);
+  } else {
+    insights.push(`<li><strong>번호 분산 양호:</strong> ${m.repeatThreshold}회 이상 과도하게 쏠린 번호가 없어 기본 분산 균형이 안정적입니다.</li>`);
+  }
+
+  if (m.coveragePct < 75 && m.gameCount >= 5) {
+    insights.push(`<li><strong>커버리지 보강 여지:</strong> 현재 ${m.uniqueCount}/45개(${m.coveragePct}%)만 커버 중이며 ${m.uncovered.length}개 번호가 공백입니다. 다음 주 생성 시 <strong>게임 간 최대 중복 1~2개 제한</strong>을 적용하면 동일 예산으로 커버리지를 75~90%대까지 끌어올릴 수 있습니다.</li>`);
+  }
+  if (weakZones.length > 0) {
+    insights.push(`<li><strong>구간 공백 감지:</strong> ${weakZones.join(', ')} 구간 비중이 이론 기대치 대비 절반 이하로 낮았습니다.</li>`);
+  }
+  if (m.avgEv < 80) {
+    insights.push(`<li><strong>군집회피(EV) 개선 포인트:</strong> 평균 EV ${m.avgEv}점(32~45 고번호 비중 ${m.high32Pct}%)입니다. 32~45 구간을 31% 이상으로 유지하고 EV 80점+ 필터를 켜면 당첨 시 다수 분할 리스크를 낮출 수 있습니다.</li>`);
+  } else {
+    insights.push(`<li><strong>군집회피(EV) 우수:</strong> 평균 EV ${m.avgEv}점·평균 패턴 ${m.avgPattern}점으로 인기 조합 회피가 잘 유지되고 있습니다.</li>`);
+  }
+
+  const nextRecCount = [5, 10, 15, 20].reduce((prev, curr) => Math.abs(curr - m.gameCount) < Math.abs(prev - m.gameCount) ? curr : prev, 10);
+  const roundOptions = rounds.map(r => {
+    const cnt = tickets.filter(t => Number(t.round) === r).length;
+    const hasDraw = Boolean(state.drawsMap[r]);
+    return `<option value="${r}" ${r === m.round ? 'selected' : ''}>제${r}회 (${cnt}게임 · ${hasDraw ? '확정' : '미추첨'})</option>`;
   }).join('');
+
+  const overChipsHtml = m.overConcentrated.length
+    ? m.overConcentrated.map(x => `<span class="num-chip ${x.isHit ? 'hit' : 'warn'}">${x.num}번 · ${x.count}회 (${x.pct}%)${x.isHit ? ' ✓' : ''}</span>`).join('')
+    : (m.topRepeated.length
+      ? m.topRepeated.map(x => `<span class="num-chip ${x.isHit ? 'hit' : ''}">${x.num}번 · ${x.count}회${x.isHit ? ' ✓' : ''}</span>`).join('')
+      : '<span class="card-meta">중복 출현 번호 없음 (완전 분산)</span>');
+
+  const zoneRowsHtml = zoneLabels.map((lbl, i) => {
+    const drawCell = m.draw ? `${m.drawZones[i]}개 (${Math.round((m.drawZones[i] / 6) * 100)}%)` : '-';
+    const diff = Number((m.zonePcts[i] - theoryZonePcts[i]).toFixed(1));
+    const diffStr = diff > 0 ? `+${diff}%p` : `${diff}%p`;
+    return `<tr>
+      <td>${lbl}</td>
+      <td class="num">${m.zoneCounts[i]}개 (${m.zonePcts[i]}%)</td>
+      <td class="num">${drawCell}</td>
+      <td class="num">${theoryZonePcts[i]}% <span class="card-meta">(${diffStr})</span></td>
+    </tr>`;
+  }).join('');
+
+  el.innerHTML = `
+    <div class="card-header">
+      <div>
+        <div class="card-title">주간 포트폴리오 복기 · 다음 주 최적화 진단</div>
+        <div class="card-meta">제${m.round}회 저장 ${m.gameCount}게임 vs 실제 당첨번호 구조 비교 · 45개 커버리지 &amp; 군집회피(EV) 정량 점검</div>
+      </div>
+      <div class="btn-row">
+        <select id="reviewRoundSelect" class="select" style="width:auto;min-width:190px;padding:6px 28px 6px 10px;font-size:12px" onchange="setReviewRound(this.value)">
+          ${roundOptions}
+        </select>
+        <button class="btn btn-primary btn-sm" onclick="applyWeeklyOptimizationToGenerator(${m.round}, false)">다음 주 커버리지·EV 최적화 생성</button>
+      </div>
+    </div>
+
+    <div class="review-kpi-grid">
+      <div class="review-kpi">
+        <div class="review-kpi-label">45개 번호 풀 커버리지</div>
+        <div class="review-kpi-val ${covCls}">${m.uniqueCount} / 45개 (${m.coveragePct}%)</div>
+        <div class="review-kpi-sub">${covVerdict} · 미커버 ${m.uncovered.length}개</div>
+      </div>
+      <div class="review-kpi">
+        <div class="review-kpi-label">게임 간 평균 중복도</div>
+        <div class="review-kpi-val ${ovCls}">${m.avgOverlap}개 <span style="font-size:12px;color:var(--text-muted)">(최대 ${m.maxOverlap}개)</span></div>
+        <div class="review-kpi-sub">${ovVerdict}</div>
+      </div>
+      <div class="review-kpi">
+        <div class="review-kpi-label">포트폴리오 평균 EV · 패턴</div>
+        <div class="review-kpi-val ${evCls}">EV ${m.avgEv}점 <span style="font-size:12px;color:var(--text-muted)">/ 패턴 ${m.avgPattern}점</span></div>
+        <div class="review-kpi-sub">${evVerdict}</div>
+      </div>
+      <div class="review-kpi">
+        <div class="review-kpi-label">제${m.round}회 적중 실적</div>
+        <div class="review-kpi-val ${m.winGames > 0 ? 'text-ok' : ''}">${m.draw ? `당첨 ${m.winGames}건 / ${m.gameCount}게임` : '미추첨 대기'}</div>
+        <div class="review-kpi-sub">${m.draw ? `본번호 ${m.totalMainHits}개·보너스 ${m.totalBonusHits}개 (평균 ${m.avgHits}개 vs 이론 0.80)` : '추첨 후 자동 대조됩니다'}</div>
+      </div>
+    </div>
+
+    <div class="review-detail-grid">
+      <div class="review-subbox">
+        <div class="review-subbox-title">${m.overConcentrated.length ? `과집중 번호 (${m.repeatThreshold}회 이상 반복)` : '상위 반복 번호 현황'}</div>
+        <div class="chip-list">${overChipsHtml}</div>
+        <div class="divider" style="margin:12px 0"></div>
+        <div class="review-subbox-title" style="margin-bottom:6px">미포함(공백) 번호 (${m.uncovered.length}개)</div>
+        <div class="card-meta" style="line-height:1.65;font-family:var(--mono)">${m.uncovered.length ? m.uncovered.join(', ') : '없음 (45개 전체 커버 완료)'}</div>
+      </div>
+
+      <div class="review-subbox">
+        <div class="review-subbox-title">실제 당첨번호 vs 내 저장번호 구조 비교</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>항목 / 구간</th>
+                <th class="num">내 저장번호</th>
+                <th class="num">제${m.round}회 실제</th>
+                <th class="num">이론·권장 기준</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${zoneRowsHtml}
+              <tr>
+                <td>번호 합계 평균</td>
+                <td class="num">${m.avgSum}</td>
+                <td class="num">${m.draw ? m.drawSum : '-'}</td>
+                <td class="num">100 ~ 175</td>
+              </tr>
+              <tr>
+                <td>홀수 개수 평균</td>
+                <td class="num">${m.avgOdds}개</td>
+                <td class="num">${m.draw ? `${m.drawOdds}개` : '-'}</td>
+                <td class="num">3.00개 (2~4)</td>
+              </tr>
+              <tr>
+                <td>32~45 고번호 비중</td>
+                <td class="num">${m.high32Pct}%</td>
+                <td class="num">${m.draw ? `${m.drawHigh32Pct}%` : '-'}</td>
+                <td class="num">31.1% 이상 (EV)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <ul class="review-insights">${insights.join('')}</ul>
+
+    <div class="notice" style="margin-bottom:14px">
+      <strong>수학적 기준 안내:</strong> 로또는 매 회차 독립 시행이므로 과거 당첨번호 분석만으로 1등 추첨 확률(1/8,145,060)을 높일 수는 없습니다. 대신 본 진단은 동일 예산에서 <strong>45개 번호 분산 커버리지(5·4등 체감 적중 안정화)</strong>와 <strong>군집회피 기대값(EV, 당첨 시 분할 최소화)</strong>을 극대화하는 포트폴리오 최적화에 집중합니다.
+    </div>
+
+    <div class="review-action-bar">
+      <div class="card-meta">추천 생성 설정: 전략 <strong>EV 균형</strong> · ${nextRecCount}게임 · 최대 중복 <strong>${nextRecCount <= 10 ? 1 : 2}개</strong> · 최소 EV <strong>80점</strong> · 패턴 <strong>75점</strong></div>
+      <div class="btn-row">
+        ${m.overConcentrated.length ? `<button class="btn btn-secondary btn-sm" onclick="applyWeeklyOptimizationToGenerator(${m.round}, true)">과집중 ${Math.min(5, m.overConcentrated.length)}개 제외 후 최적화 생성</button>` : ''}
+        <button class="btn btn-primary btn-sm" onclick="applyWeeklyOptimizationToGenerator(${m.round}, false)">다음 주 커버리지·EV 최적화 생성 (${nextRecCount}게임)</button>
+      </div>
+    </div>
+  `;
+}
+
+function applyWeeklyOptimizationToGenerator(round, excludeOverConcentrated = false) {
+  const tickets = loadTickets();
+  const m = analyzeWeeklyPortfolio(tickets, round);
+  const targetCount = [5, 10, 15, 20].reduce(
+    (prev, curr) => Math.abs(curr - m.gameCount) < Math.abs(prev - m.gameCount) ? curr : prev,
+    10
+  );
+  const maxOverlap = targetCount <= 10 ? 1 : 2;
+
+  resetGenSelection();
+  let excludedList = [];
+  if (excludeOverConcentrated && m.overConcentrated.length) {
+    excludedList = m.overConcentrated.slice(0, 5).map(x => x.num);
+    excludedList.forEach(n => {
+      state.genExcluded.add(n);
+      const b = document.getElementById('gn' + n);
+      if (b) b.className = 'num-btn excluded';
+    });
+    updateGenSelectionLabels();
+  }
+
+  document.getElementById('genStrategy').value = 'ev_balanced';
+  document.getElementById('genCount').value = String(targetCount);
+  document.getElementById('genMaxOverlap').value = String(maxOverlap);
+  document.getElementById('genMinPattern').value = '75';
+  document.getElementById('genMinEv').value = '80';
+  document.getElementById('genAcMin').value = '7';
+  document.getElementById('genExcludePast').checked = true;
+  document.getElementById('genBalancedOE').checked = true;
+  updateStrategyHelp();
+
+  const exText = excludedList.length ? ` · 직전 과집중 번호(${excludedList.join(', ')}) 제외 적용` : '';
+  state.genOptimizeBanner = `제${round}회 복기 진단 반영 완료 (직전 커버리지 ${m.coveragePct}% → 분산 최적화: EV 균형 · ${targetCount}게임 · 최대 중복 ${maxOverlap}개 · 최소 EV 80점${exText})`;
+
+  switchTab(1);
+  handleGeneratePortfolio(true);
+
+  const area = document.getElementById('genResultArea');
+  if (area) area.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function copySyncLink() {

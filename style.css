@@ -474,6 +474,269 @@ body {
 .b31-40 { background: #5c6473; color: #eef1f6; }
 .b41-45 { background: #46896b; color: #f1f8f5; }
 
+/* 당첨 공 시각 구분 (일치 / 보너스 / 미일치) */
+.ball-xs {
+  width: 22px;
+  height: 22px;
+  font-size: 10px;
+  margin: 1px;
+}
+
+.ball-hit {
+  position: relative;
+  box-shadow: 0 0 0 2px #fbbf24, 0 0 10px rgba(251, 191, 36, 0.48);
+  transform: scale(1.07);
+  z-index: 2;
+}
+
+.ball-bonus-hit {
+  position: relative;
+  box-shadow: 0 0 0 2px #38bdf8, 0 0 10px rgba(56, 189, 248, 0.46);
+  transform: scale(1.05);
+  z-index: 2;
+}
+
+.ball-miss {
+  opacity: 0.24;
+  filter: saturate(0.22);
+  box-shadow: none;
+}
+
+.ball-mark {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fbbf24;
+  color: #111318;
+  font-family: var(--font);
+  font-size: 9px;
+  font-weight: 800;
+  font-style: normal;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #141923;
+  pointer-events: none;
+}
+
+.ball-mark-bonus {
+  background: #38bdf8;
+  color: #09131f;
+}
+
+/* 당첨 행 강조 & 회차별 실제 당첨번호 헤더 */
+.combo-row.row-win {
+  background: rgba(63, 143, 107, 0.14);
+  border: 1px solid rgba(63, 143, 107, 0.45);
+  border-left: 3px solid var(--ok);
+}
+
+.round-win-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin: 10px 0 8px;
+  border-radius: var(--radius);
+  background: rgba(76, 125, 168, 0.1);
+  border: 1px solid rgba(76, 125, 168, 0.24);
+}
+
+.round-win-bar:first-child {
+  margin-top: 0;
+}
+
+.round-win-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.round-win-balls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.ticket-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.filter-pill-group {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.filter-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--surface);
+  color: var(--text-sub);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.filter-pill:hover {
+  border-color: var(--accent-hover);
+  color: var(--text);
+}
+
+.filter-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.filter-pill.active-ok {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: #ffffff;
+}
+
+/* 주간 포트폴리오 복기 진단 카드 */
+.review-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.review-kpi {
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+}
+
+.review-kpi-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.review-kpi-val {
+  font-family: var(--mono);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+
+.review-kpi-sub {
+  font-size: 11px;
+  color: var(--text-sub);
+  line-height: 1.45;
+}
+
+.review-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.review-subbox {
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: var(--radius);
+  padding: 14px;
+}
+
+.review-subbox-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 10px;
+}
+
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.num-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.num-chip.warn {
+  background: rgba(181, 134, 58, 0.16);
+  border-color: rgba(181, 134, 58, 0.45);
+  color: #f3c87a;
+}
+
+.num-chip.hit {
+  background: rgba(63, 143, 107, 0.18);
+  border-color: rgba(63, 143, 107, 0.5);
+  color: #8ee0b7;
+}
+
+.review-insights {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--text-sub);
+  line-height: 1.65;
+}
+
+.review-insights li {
+  margin-bottom: 4px;
+}
+
+.review-insights strong {
+  color: var(--text);
+}
+
+.review-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+@media (max-width: 960px) {
+  .review-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-detail-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 520px) {
+  .review-kpi-grid { grid-template-columns: 1fr; }
+}
+
+#genResultArea {
+  scroll-margin-top: 132px;
+}
+
 /* 번호 선택기 그리드 */
 .num-grid {
   display: grid;
