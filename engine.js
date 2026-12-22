@@ -262,7 +262,125 @@
     };
   }
 
-  // 통합 조합 평가 (패턴 스코어 + 군집 회피 EV)
+  // 1,241회차+ 실측 판매액 대비 1등 당첨자 수 역상관(군집 회피) 분석
+  function analyzeEmpiricalCrowding(draws) {
+    const valid = [];
+    for (let i = 0; i < draws.length; i++) {
+      const d = draws[i];
+      if (d && d.sales > 0 && d.w1 != null) {
+        const expW = (d.sales / 1000) / 8145060;
+        if (expW > 0.5) {
+          valid.push({
+            drwNo: d.drwNo,
+            nums: d.nums,
+            w1: d.w1,
+            p1: d.p1 || 0,
+            m1: d.m1 != null ? d.m1 : null,
+            ratio: d.w1 / expW
+          });
+        }
+      }
+    }
+    const count = valid.length;
+    if (!count) {
+      const numCrowding = {};
+      for (let n = 1; n <= 45; n++) numCrowding[n] = 1.0;
+      return { count: 0, globalAvg: 1.0, numCrowding, byOver31: [], bySum: [], topBlue: [], topRed: [] };
+    }
+
+    const globalAvg = valid.reduce((s, x) => s + x.ratio, 0) / count;
+    const numSum = new Array(46).fill(0);
+    const numCnt = new Array(46).fill(0);
+    const o31Map = { '0개': [], '1개': [], '2개': [], '3개': [], '4개+': [] };
+    const sumMap = { '100 미만': [], '100~139': [], '140~174': [], '175 이상': [] };
+
+    valid.forEach(x => {
+      let o31 = 0, s = 0;
+      for (let j = 0; j < x.nums.length; j++) {
+        const n = x.nums[j];
+        numSum[n] += x.ratio;
+        numCnt[n]++;
+        if (n >= 32) o31++;
+        s += n;
+      }
+      const oKey = o31 >= 4 ? '4개+' : `${o31}개`;
+      o31Map[oKey].push(x);
+      const sKey = s < 100 ? '100 미만' : (s < 140 ? '100~139' : (s < 175 ? '140~174' : '175 이상'));
+      sumMap[sKey].push(x);
+    });
+
+    // Empirical Bayes shrinkage (priorM = 30) to prevent small-sample overfitting
+    const priorM = 30;
+    const numCrowding = {};
+    const numRaw = [];
+    for (let n = 1; n <= 45; n++) {
+      const smoothed = (numSum[n] + priorM * globalAvg) / (numCnt[n] + priorM);
+      numCrowding[n] = Number(smoothed.toFixed(4));
+      numRaw.push({
+        n,
+        count: numCnt[n],
+        rawRatio: numCnt[n] ? Number((numSum[n] / numCnt[n]).toFixed(3)) : Number(globalAvg.toFixed(3)),
+        smoothed: numCrowding[n]
+      });
+    }
+
+    const summarize = (mapObj, keys) => keys.map(k => {
+      const arr = mapObj[k] || [];
+      const rAvg = arr.length ? arr.reduce((a, b) => a + b.ratio, 0) / arr.length : globalAvg;
+      const pArr = arr.filter(x => x.p1 > 0);
+      const pAvg = pArr.length ? pArr.reduce((a, b) => a + b.p1, 0) / pArr.length : 0;
+      return {
+        key: k,
+        count: arr.length,
+        avgRatio: Number(rAvg.toFixed(3)),
+        avgPrizeEok: Number((pAvg / 1e8).toFixed(2))
+      };
+    });
+
+    const sortedByRatio = [...numRaw].sort((a, b) => a.rawRatio - b.rawRatio);
+    return {
+      count,
+      globalAvg: Number(globalAvg.toFixed(3)),
+      numCrowding,
+      byOver31: summarize(o31Map, ['0개', '1개', '2개', '3개', '4개+']),
+      bySum: summarize(sumMap, ['100 미만', '100~139', '140~174', '175 이상']),
+      topBlue: sortedByRatio.slice(0, 8),
+      topRed: sortedByRatio.slice(-8).reverse()
+    };
+  }
+
+  // 조합별 실측 1등 몰림배수(Crowding Multiplier) 및 실수령액 우위(%) 추정
+  function estimateCrowdingMultiplier(nums, context, evScore) {
+    const emp = context && context.empirical;
+    if (!emp || !emp.count) {
+      const fallback = evScore >= 85 ? 0.88 : evScore >= 70 ? 0.98 : 1.12;
+      return { multiplier: fallback, evGainPct: Math.round((1 / fallback - 1) * 100) };
+    }
+    const gAvg = emp.globalAvg || 1.0;
+    let numRatioSum = 0;
+    let o31 = 0, s = 0;
+    for (let i = 0; i < nums.length; i++) {
+      const n = nums[i];
+      numRatioSum += (emp.numCrowding[n] || gAvg) / gAvg;
+      if (n >= 32) o31++;
+      s += n;
+    }
+    const numFactor = numRatioSum / nums.length;
+    const oKey = o31 >= 4 ? '4개+' : `${o31}개`;
+    const sKey = s < 100 ? '100 미만' : (s < 140 ? '100~139' : (s < 175 ? '140~174' : '175 이상'));
+    const oBucket = emp.byOver31.find(b => b.key === oKey);
+    const sBucket = emp.bySum.find(b => b.key === sKey);
+    const oFactor = oBucket ? (oBucket.avgRatio / gAvg) : 1.0;
+    const sFactor = sBucket ? (sBucket.avgRatio / gAvg) : 1.0;
+    const omrPenalty = evScore < 80 ? 1 + (80 - evScore) * 0.004 : 1.0;
+
+    const rawMult = numFactor * Math.pow(oFactor, 0.55) * Math.pow(sFactor, 0.55) * omrPenalty;
+    const multiplier = Number(Math.max(0.70, Math.min(1.45, rawMult)).toFixed(2));
+    const evGainPct = Math.round((1 / multiplier - 1) * 100);
+    return { multiplier, evGainPct };
+  }
+
+  // 통합 조합 평가 (패턴 스코어 + 군집 회피 EV + 실측 몰림배수)
   function evaluateCombo(nums, context) {
     const sorted = [...nums].sort((a, b) => a - b);
     const sum = sorted.reduce((a, b) => a + b, 0);
@@ -314,11 +432,16 @@
 
     const patternScore = sumPts + oePts + hlPts + acPts + entPts + ldPts + conPts;
     const ev = evaluateAntiCrowding(sorted, context);
+    const crowd = estimateCrowdingMultiplier(sorted, context, ev.evScore);
+    const pureEvScore = Math.max(0, Math.min(100, Math.round(ev.evScore * 0.6 + (1.25 - crowd.multiplier) * 90)));
 
     return {
       nums: sorted,
       patternScore,
       evScore: ev.evScore,
+      pureEvScore,
+      crowdingMultiplier: crowd.multiplier,
+      evGainPct: crowd.evGainPct,
       totalScore: Math.round(patternScore * 0.5 + ev.evScore * 0.5),
       sum,
       odds,
@@ -345,13 +468,15 @@
     }
     const latest = draws.length ? draws[draws.length - 1] : null;
     const freq = calcFrequencies(draws);
+    const empirical = analyzeEmpiricalCrowding(draws);
     return {
       drawsCount: draws.length,
       latestDrawNo: latest ? latest.drwNo : 0,
       latestNums: latest ? latest.nums : [],
       pastWinSet,
       pastWinList,
-      freq
+      freq,
+      empirical
     };
   }
 
@@ -426,9 +551,21 @@
 
     // 전략별 샘플링 가중치 구성
     const markov = (strategy === 'markov' || strategy === 'ev_markov') && draws.length >= 30 ? analyzeMarkov(draws) : null;
+    const emp = context.empirical;
     const avgFreq = draws.length ? (draws.length * 6) / 45 : 1;
-    const weights = pool.map(n => {
+    const weightForNum = n => {
       if (strategy === 'random') return 1;
+      if (strategy === 'empirical_blue') {
+        const gAvg = (emp && emp.globalAvg) || 1.0;
+        const nc = (emp && emp.numCrowding && emp.numCrowding[n]) || gAvg;
+        const empW = Math.pow(gAvg / Math.max(0.7, nc), 4.0);
+        return empW * (n > 31 ? 2.1 : 1.0);
+      }
+      if (strategy === 'zero_overlap_ev') {
+        const gAvg = (emp && emp.globalAvg) || 1.0;
+        const nc = (emp && emp.numCrowding && emp.numCrowding[n]) || gAvg;
+        return Math.pow(gAvg / Math.max(0.7, nc), 2.5) * (n > 31 ? 1.55 : 1.0);
+      }
       if (strategy === 'ev_only') return n > 31 ? 1.85 : 1.0;
       if (strategy === 'ev_balanced') return n > 31 ? 1.45 : 1.0;
       if (strategy === 'ev_markov') {
@@ -443,7 +580,10 @@
         return Math.max(0.2, score * 10);
       }
       return 1;
-    });
+    };
+
+    const strictDisjoint = (strategy === 'zero_overlap_ev' || maxOverlap === 0) && fixed.length === 0 && pool.length >= gameCount * 6;
+    const usedDisjoint = new Set();
 
     const games = [];
     const seenKeys = new Set();
@@ -452,10 +592,12 @@
     for (let g = 0; g < gameCount; g++) {
       let bestCandidate = null;
       let accepted = null;
-      const maxAttempts = strategy === 'random' ? 50 : 600;
+      const curPool = strictDisjoint ? pool.filter(n => !usedDisjoint.has(n)) : pool;
+      const curWeights = curPool.map(weightForNum);
+      const maxAttempts = strategy === 'random' ? 50 : (strictDisjoint ? 320 : 600);
 
       for (let a = 0; a < maxAttempts; a++) {
-        const picked = sampleWeighted(pool, weights, need, rng);
+        const picked = sampleWeighted(curPool, curWeights, need, rng);
         const combo = [...fixed, ...picked].sort((a, b) => a - b);
         const key = combo.join(',');
         if (seenKeys.has(key)) continue;
@@ -470,16 +612,46 @@
         }
 
         const evRes = evaluateCombo(combo, context);
-        if (!bestCandidate || evRes.totalScore > bestCandidate.totalScore) {
+        const rankMetric = (strategy === 'empirical_blue' || strategy === 'zero_overlap_ev')
+          ? evRes.pureEvScore
+          : evRes.totalScore;
+        const bestMetric = bestCandidate
+          ? ((strategy === 'empirical_blue' || strategy === 'zero_overlap_ev') ? bestCandidate.pureEvScore : bestCandidate.totalScore)
+          : -1;
+        if (!bestCandidate || rankMetric > bestMetric) {
           bestCandidate = evRes;
         }
 
-        const ovOk = (strategy === 'random') || (maxOvWithExisting <= maxOverlap);
-        const fltOk = (strategy === 'random') || passesFilter(evRes, opts, context);
+        const effMaxOv = strictDisjoint ? 0 : maxOverlap;
+        const ovOk = (strategy === 'random') || (maxOvWithExisting <= effMaxOv);
+
+        // 순수 블루오션 EV는 레드오션 합계(100~175) 페널티를 무시하고 고합계/저몰림을 우대
+        let fltOk = true;
+        if (strategy === 'empirical_blue') {
+          fltOk = (!opts.excludePastWin || !evRes.ev.exactHistMatch)
+            && (!opts.excludePast5Match || !hasPast5PlusMatch(evRes.nums, context.pastWinList))
+            && evRes.evScore >= (opts.minEvScore != null ? opts.minEvScore : 80)
+            && evRes.ac >= (opts.acMin != null ? opts.acMin : 6)
+            && evRes.ev.over31 >= 3
+            && evRes.sum >= 165
+            && evRes.crowdingMultiplier <= 0.93;
+        } else if (strategy === 'zero_overlap_ev') {
+          fltOk = (!opts.excludePastWin || !evRes.ev.exactHistMatch)
+            && evRes.evScore >= Math.min(75, opts.minEvScore != null ? opts.minEvScore : 75)
+            && evRes.ac >= Math.min(6, opts.acMin != null ? opts.acMin : 6);
+        } else if (strategy !== 'random') {
+          fltOk = passesFilter(evRes, opts, context);
+        }
 
         if (ovOk && fltOk) {
-          accepted = evRes;
-          break;
+          // 블루오션/완전분산 전략은 첫 통과 대신 여러 후보 중 상위 EV를 취함
+          if (strategy === 'empirical_blue' || strategy === 'zero_overlap_ev') {
+            if (!accepted || evRes.pureEvScore > accepted.pureEvScore) accepted = evRes;
+            if (a >= 90) break;
+          } else {
+            accepted = evRes;
+            break;
+          }
         }
       }
 
@@ -489,6 +661,7 @@
       }
       if (accepted) {
         seenKeys.add(accepted.nums.join(','));
+        if (strictDisjoint) accepted.nums.forEach(n => usedDisjoint.add(n));
         games.push(accepted);
       }
     }
@@ -507,6 +680,9 @@
       }
     }
 
+    const avgCrowdingMult = games.length
+      ? Number((games.reduce((s, g) => s + (g.crowdingMultiplier || 1), 0) / games.length).toFixed(2))
+      : 1.0;
     return {
       games,
       relaxed,
@@ -514,7 +690,9 @@
       avgOverlap: pairCount ? Number((pairOverlapSum / pairCount).toFixed(2)) : 0,
       maxObservedOverlap,
       avgPattern: games.length ? Math.round(games.reduce((s, g) => s + g.patternScore, 0) / games.length) : 0,
-      avgEv: games.length ? Math.round(games.reduce((s, g) => s + g.evScore, 0) / games.length) : 0
+      avgEv: games.length ? Math.round(games.reduce((s, g) => s + g.evScore, 0) / games.length) : 0,
+      avgCrowdingMult,
+      avgEvGainPct: Math.round((1 / Math.max(0.5, avgCrowdingMult) - 1) * 100)
     };
   }
 
@@ -955,6 +1133,8 @@
     calcAC,
     calcZoneEntropy,
     evaluateAntiCrowding,
+    analyzeEmpiricalCrowding,
+    estimateCrowdingMultiplier,
     evaluateCombo,
     buildContext,
     passesFilter,

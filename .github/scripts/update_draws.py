@@ -28,12 +28,25 @@ def normalize_smok(d):
     nums = sorted(int(x) for x in d["numbers"])
     if len(nums) != 6:
         return None
-    return {
+    rec = {
         "drwNo": int(d["draw_no"]),
         "date": str(d.get("date", ""))[:10],
         "nums": nums,
         "bonus": int(d.get("bonus_no", 0)),
     }
+    divs = d.get("divisions") or []
+    if divs and isinstance(divs[0], dict):
+        if divs[0].get("winners") is not None:
+            rec["w1"] = int(divs[0]["winners"])
+        if divs[0].get("prize") is not None:
+            rec["p1"] = int(divs[0]["prize"])
+    sales = d.get("total_sales_amount")
+    if sales:
+        rec["sales"] = int(sales)
+    wc = d.get("winners_combination") or {}
+    if isinstance(wc, dict) and wc.get("manual") is not None:
+        rec["m1"] = int(wc["manual"])
+    return rec
 
 
 def fetch_smok_all():
@@ -71,12 +84,19 @@ def fetch_single_draw(drw_no):
             d = r.json()
             if d.get("returnValue") == "success":
                 nums = sorted(int(d[f"drwtNo{i}"]) for i in range(1, 7))
-                return {
+                rec = {
                     "drwNo": int(d["drwNo"]),
                     "date": str(d["drwNoDate"]),
                     "nums": nums,
                     "bonus": int(d["bnusNo"]),
                 }
+                if d.get("firstPrzwnerCo") is not None:
+                    rec["w1"] = int(d["firstPrzwnerCo"])
+                if d.get("firstWinamnt") is not None:
+                    rec["p1"] = int(d["firstWinamnt"])
+                if d.get("totSellamnt"):
+                    rec["sales"] = int(d["totSellamnt"])
+                return rec
     except Exception:
         pass
 

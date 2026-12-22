@@ -7,7 +7,7 @@
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0e1116">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=42">
+  <link rel="stylesheet" href="style.css?v=43">
 </head>
 <body>
 
@@ -136,14 +136,31 @@
 
     <div class="card">
       <div class="card-header">
+        <div>
+          <div class="card-title">수학 최적화 실전 원클릭 프리셋 (1,241회차 실측 기반)</div>
+          <div class="card-meta">적중 빈도 이론 최대치(0-Overlap)와 단독 1등 실수령액 극대화(실측 군집 회피)를 목적별로 즉시 적용합니다.</div>
+        </div>
+        <span class="badge badge-ok">안 1 + 안 2 통합 엔진</span>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" onclick="applyMathPreset('disjoint5')">5게임 완전분산 + 실측 EV (30수 · 적중률 11.87%)</button>
+        <button class="btn btn-secondary btn-sm" onclick="applyMathPreset('disjoint7')">7게임 완전분산 + 실측 EV (42수 · 적중률 16.70%)</button>
+        <button class="btn btn-secondary btn-sm" onclick="applyMathPreset('blueocean')">순수 블루오션 EV (단독 1등 · 평균 31~34억 구간)</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
         <div class="card-title">통합 필터 및 포트폴리오 분산 조건</div>
-        <span class="badge badge-accent">패턴 + AC + 엔트로피 + 군집회피 EV</span>
+        <span class="badge badge-accent">실측 몰림배수 + 0-Overlap + 군집회피 EV</span>
       </div>
       <div class="control-grid">
         <div class="field">
           <label for="genStrategy">생성 전략</label>
           <select id="genStrategy" class="select" onchange="updateStrategyHelp()">
-            <option value="ev_balanced">통합 균형 + EV 회피 (추천)</option>
+            <option value="zero_overlap_ev" selected>완전분산 0-Overlap + 실측 EV (적중률 최대 · 추천)</option>
+            <option value="empirical_blue">순수 블루오션 EV (단독 1등 · 31~34억 구간)</option>
+            <option value="ev_balanced">통합 균형 + EV 회피</option>
             <option value="ev_markov">EV + 마르코프 하이브리드</option>
             <option value="ev_only">고번호·분할 회피 극대화</option>
             <option value="markov">마르코프 전이 가중 (실험)</option>
@@ -155,7 +172,8 @@
         <div class="field">
           <label for="genCount">생성 게임 수</label>
           <select id="genCount" class="select">
-            <option value="5" selected>5게임 (5,000원)</option>
+            <option value="5" selected>5게임 (5,000원 · 30수 완전분산)</option>
+            <option value="7">7게임 (7,000원 · 42수 완전분산 추천)</option>
             <option value="10">10게임 (10,000원)</option>
             <option value="15">15게임 (15,000원)</option>
             <option value="20">20게임 (20,000원)</option>
@@ -164,8 +182,9 @@
         <div class="field">
           <label for="genMaxOverlap">게임 간 최대 중복 (분산)</label>
           <select id="genMaxOverlap" class="select">
-            <option value="1">1개 이하 (최대 분산)</option>
-            <option value="2" selected>2개 이하 (균형 분산)</option>
+            <option value="0" selected>0개 (완전 분산 · 중복 없음)</option>
+            <option value="1">1개 이하 (고분산)</option>
+            <option value="2">2개 이하 (균형 분산)</option>
             <option value="3">3개 이하</option>
             <option value="6">제한 없음</option>
           </select>
@@ -383,6 +402,17 @@
 
   <!-- 탭 5: 심층 분석 -->
   <section class="panel" id="p5">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">실측 1등 당첨자 수 역상관 · 군집 회피(EV) 분석</div>
+          <div class="card-meta">판매액 대비 실제 1등 당첨자 몰림배수(1.00x 기준, 낮을수록 단독/고액 당첨 유리)</div>
+        </div>
+        <span class="badge badge-ok" id="empCrowdingBadge">실측 로딩 중</span>
+      </div>
+      <div id="empiricalCrowdingView"></div>
+    </div>
+
     <div class="grid-2">
       <div class="card">
         <div class="card-header">
@@ -510,8 +540,8 @@
 
 </main>
 
-<script src="engine.js?v=42"></script>
-<script src="wheels.js?v=42"></script>
-<script src="app.js?v=42"></script>
+<script src="engine.js?v=43"></script>
+<script src="wheels.js?v=43"></script>
+<script src="app.js?v=43"></script>
 </body>
 </html>

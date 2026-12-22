@@ -270,7 +270,9 @@ function renderHotColdView(type) {
 // 탭 1: 스마트 생성 (고정/제외수 + 통합 필터 + 중복 제어 + OMR)
 // ─────────────────────────────────────────────
 const STRATEGY_HELP = {
-  ev_balanced: '<strong>통합 균형 + EV 회피 (추천):</strong> 32~45 고번호에 1.45배 가중치를 두고 추출한 뒤, 합계·홀짝·AC·샤논 엔트로피·OMR 기하 패턴·게임 간 중복 제한을 모두 통과한 조합만 채택합니다. 일상 구매의 기본 전략으로 가장 균형적입니다.',
+  zero_overlap_ev: '<strong>완전분산 0-Overlap + 실측 EV (추천):</strong> 5게임(30수) 또는 7게임(42수) 구매 시 게임 간 숫자 중복을 0으로 강제해 매주 5등↑ 최소 1건 적중 확률을 수학적 이론 최대치(11.87% / 16.70%)로 끌어올리고, 각 게임은 1,241회차 실측 군집 회피 EV 점수로 선별합니다.',
+  empirical_blue: '<strong>순수 블루오션 EV (단독 1등 특화):</strong> 대중이 몰리는 합계 100~175 편중을 과감히 벗고, 1,241회차 실측 평균 당첨금 31~34억 구간(합계 165+, 32~45번 3~4개, 블루오션 번호 우대, OMR 비정형)에 100% 집중해 1~3등 실수령액을 극대화합니다.',
+  ev_balanced: '<strong>통합 균형 + EV 회피:</strong> 32~45 고번호에 1.45배 가중치를 두고 추출한 뒤, 합계·홀짝·AC·샤논 엔트로피·OMR 기하 패턴·게임 간 중복 제한을 모두 통과한 조합만 채택합니다.',
   ev_markov: '<strong>EV + 마르코프 하이브리드:</strong> 32~45 고번호 EV 가중치(1.45배)와 마르코프 상태·번호 전이 확률을 곱해 추출한 뒤, 통합 패턴·EV·AC·중복 제어·역대 1등 제외 필터를 모두 통과한 조합만 채택합니다.',
   ev_only: '<strong>고번호·분할 회피 극대화:</strong> 32~45 고번호 가중치를 1.85배로 높여 생일(1~31) 쏠림을 강하게 억제합니다. 1~3등 당첨 시 공동 당첨자(상금 분할)를 최소화하는 데 초점을 맞춥니다.',
   markov: '<strong>마르코프 전이 가중 (실험):</strong> 직전 회차 6개 번호 이후 역대 다음 회차 출현 빈도와 공백 상태별 전이 확률을 가중치로 반영합니다. (통계 탐색용 실험 전략)',
@@ -346,6 +348,37 @@ function sendNumbersToGeneratorFixed(nums) {
   switchTab(1);
 }
 
+function applyMathPreset(kind) {
+  resetGenSelection();
+  if (kind === 'disjoint5') {
+    document.getElementById('genStrategy').value = 'zero_overlap_ev';
+    document.getElementById('genCount').value = '5';
+    document.getElementById('genMaxOverlap').value = '0';
+    document.getElementById('genMinPattern').value = '0';
+    document.getElementById('genMinEv').value = '75';
+    document.getElementById('genAcMin').value = '6';
+    state.genOptimizeBanner = '<strong>5게임 완전분산(30수 · 0-Overlap) + 실측 EV 적용:</strong> 게임 간 중복을 0으로 차단해 매주 5등↑ 최소 1건 적중률 이론 최대치(11.87%)를 달성하고, 1,241회차 실측 몰림이 적은 번호를 우선 배치했습니다.';
+  } else if (kind === 'disjoint7') {
+    document.getElementById('genStrategy').value = 'zero_overlap_ev';
+    document.getElementById('genCount').value = '7';
+    document.getElementById('genMaxOverlap').value = '0';
+    document.getElementById('genMinPattern').value = '0';
+    document.getElementById('genMinEv').value = '75';
+    document.getElementById('genAcMin').value = '6';
+    state.genOptimizeBanner = '<strong>7게임 완전분산(42수 · 0-Overlap) + 실측 EV 적용:</strong> 45개 중 42개 번호를 중복 없이 커버해 매주 5등↑ 최소 1건 적중률 16.70%(약 6주에 1회)를 구현했습니다.';
+  } else if (kind === 'blueocean') {
+    document.getElementById('genStrategy').value = 'empirical_blue';
+    document.getElementById('genCount').value = '5';
+    document.getElementById('genMaxOverlap').value = '1';
+    document.getElementById('genMinPattern').value = '0';
+    document.getElementById('genMinEv').value = '80';
+    document.getElementById('genAcMin').value = '6';
+    state.genOptimizeBanner = '<strong>순수 블루오션 EV(단독 1등 특화) 적용:</strong> 1,241회차 실측 평균 당첨금 31~34억 구간(합계 165+, 32~45번 3~4개, 한국인 레드오션 인기수 회피)에 집중 선별했습니다.';
+  }
+  updateStrategyHelp();
+  handleGeneratePortfolio(true);
+}
+
 function handleGeneratePortfolio(fromWeeklyOptimizer = false) {
   if (!fromWeeklyOptimizer) state.genOptimizeBanner = '';
   const opts = {
@@ -379,20 +412,25 @@ function renderGenResult(res) {
   if (state.showGenOmr) {
     body = `<div class="omr-wrap">${res.games.map((g, i) => renderOmrSlipHtml(g.nums, `게임 ${i + 1} (EV ${g.evScore})`)).join('')}</div>`;
   } else {
-    body = res.games.map((g, i) => `
+    body = res.games.map((g, i) => {
+      const mult = g.crowdingMultiplier != null ? g.crowdingMultiplier : 1.0;
+      const gain = g.evGainPct != null ? g.evGainPct : 0;
+      const multCls = mult <= 0.92 ? 'badge-ok' : (mult <= 1.03 ? 'badge-accent' : 'badge-warn');
+      const gainLabel = gain >= 0 ? `+${gain}%` : `${gain}%`;
+      return `
       <div class="combo-row">
         <span class="combo-idx">#${String(i + 1).padStart(2, '0')}</span>
         <div class="combo-balls">${renderBalls(g.nums, true)}</div>
         <div class="combo-metrics">
           <span class="badge">합 ${g.sum}</span>
           <span class="badge">AC ${g.ac}</span>
-          <span class="badge">H ${g.entropy}</span>
-          <span class="badge ${g.patternScore >= 75 ? 'badge-ok' : 'badge-warn'}">패턴 ${g.patternScore}</span>
+          <span class="badge ${multCls}" title="1,241회차 실측 판매액 대비 1등 당첨자 몰림배수 (낮을수록 단독·고액 유리)">몰림 ${mult.toFixed(2)}x (${gainLabel})</span>
           <span class="badge ${g.evScore >= 80 ? 'badge-ok' : g.evScore >= 60 ? 'badge-warn' : 'badge-danger'}">EV ${g.evScore}</span>
           <button class="btn btn-secondary btn-sm" onclick="quickSaveOne('${g.nums.join(' ')}', this)">저장</button>
         </div>
       </div>
-    `).join('');
+    `;
+    }).join('');
   }
 
   const optNotice = state.genOptimizeBanner
@@ -404,7 +442,7 @@ function renderGenResult(res) {
     <div class="card-header">
       <div>
         <div class="card-title">생성 포트폴리오 (${res.games.length}게임)</div>
-        <div class="card-meta">고유 번호 커버 ${res.uniqueCoverage}/45개 · 게임 간 평균 중복 ${res.avgOverlap}개 (최대 ${res.maxObservedOverlap}개) · 평균 패턴 ${res.avgPattern}점 · 평균 EV ${res.avgEv}점</div>
+        <div class="card-meta">고유 번호 커버 ${res.uniqueCoverage}/45개 · 게임 간 평균 중복 ${res.avgOverlap}개 (최대 ${res.maxObservedOverlap}개) · 평균 실측 몰림 ${res.avgCrowdingMult != null ? res.avgCrowdingMult.toFixed(2) : '1.00'}x (실수령 ${res.avgEvGainPct >= 0 ? '+' : ''}${res.avgEvGainPct || 0}%) · 평균 EV ${res.avgEv}점</div>
       </div>
       ${res.relaxed ? '<span class="badge badge-warn">엄격 조건 일부 완화 적용</span>' : '<span class="badge badge-ok">전체 조건 100% 충족</span>'}
     </div>
@@ -433,6 +471,7 @@ function handleReRenderGen() {
       ovSum += ov; cnt++; if (ov > maxOv) maxOv = ov;
     }
   }
+  const avgCrowdingMult = Number((games.reduce((s, g) => s + (g.crowdingMultiplier || 1), 0) / games.length).toFixed(2));
   renderGenResult({
     games,
     relaxed: false,
@@ -440,7 +479,9 @@ function handleReRenderGen() {
     avgOverlap: cnt ? Number((ovSum / cnt).toFixed(2)) : 0,
     maxObservedOverlap: maxOv,
     avgPattern: Math.round(games.reduce((s, g) => s + g.patternScore, 0) / games.length),
-    avgEv: Math.round(games.reduce((s, g) => s + g.evScore, 0) / games.length)
+    avgEv: Math.round(games.reduce((s, g) => s + g.evScore, 0) / games.length),
+    avgCrowdingMult,
+    avgEvGainPct: Math.round((1 / Math.max(0.5, avgCrowdingMult) - 1) * 100)
   });
 }
 
@@ -809,10 +850,64 @@ function handleRunMonteCarlo() {
 // ─────────────────────────────────────────────
 function renderDeepAnalytics() {
   if (state.drawsList.length < 30) return;
+  renderEmpiricalCrowdingView();
   renderGapView('overdue');
   renderTrendView(30);
   renderLiftView();
   renderStructuralView();
+}
+
+function renderEmpiricalCrowdingView() {
+  const el = document.getElementById('empiricalCrowdingView');
+  const badge = document.getElementById('empCrowdingBadge');
+  if (!el) return;
+  const emp = (state.context && state.context.empirical) || LottoEngine.analyzeEmpiricalCrowding(state.drawsList);
+  if (!emp || !emp.count) {
+    if (badge) badge.textContent = '판매액 데이터 없음';
+    el.innerHTML = '<div class="notice">draws.json에 판매액·1등 당첨자 수 데이터가 없습니다. [내 번호 · 데이터] 탭에서 draws.json을 다시 불러오세요.</div>';
+    return;
+  }
+  if (badge) badge.textContent = `실측 ${emp.count.toLocaleString()}회차 반영 · 평균 ${emp.globalAvg}x`;
+
+  const renderBucketTable = (title, rows) => `
+    <div>
+      <div class="card-title" style="font-size:13px;margin-bottom:8px">${title}</div>
+      <div class="table-wrap"><table class="data-table">
+        <thead><tr><th>구간</th><th class="num">표본</th><th class="num">실측 몰림배수</th><th class="num">평균 1등금</th></tr></thead>
+        <tbody>${rows.map(r => {
+          const cls = r.avgRatio <= 0.93 ? 'badge-ok' : (r.avgRatio >= 1.03 ? 'badge-danger' : 'badge-accent');
+          return `<tr>
+            <td><strong>${r.key}</strong></td>
+            <td class="num">${r.count}회</td>
+            <td class="num"><span class="badge ${cls}">${r.avgRatio.toFixed(3)}x</span></td>
+            <td class="num"><strong>${r.avgPrizeEok.toFixed(2)}억</strong></td>
+          </tr>`;
+        }).join('')}</tbody>
+      </table></div>
+    </div>
+  `;
+
+  const blueNums = emp.topBlue.map(x => x.n);
+  const renderBallStrip = (arr, cls) => `<div class="btn-row" style="margin-bottom:10px">${arr.map(x => `<div style="text-align:center">${renderBall(x.n, true)}<div style="font-size:10px;font-family:var(--mono)" class="${cls}">${x.rawRatio.toFixed(3)}x</div></div>`).join('')}</div>`;
+
+  el.innerHTML = `
+    <div class="grid-2" style="margin-bottom:16px">
+      ${renderBucketTable('번호 합계 구간별 실제 1등 당첨금', emp.bySum)}
+      ${renderBucketTable('32~45번(생일 밖) 개수별 실제 1등 당첨금', emp.byOver31)}
+    </div>
+    <div class="grid-2">
+      <div class="card-sub">
+        <div style="font-size:12px;font-weight:700;color:var(--ok);margin-bottom:8px">블루오션 TOP 8 (실제 1등 동시 당첨자가 가장 적은 번호)</div>
+        ${renderBallStrip(emp.topBlue, 'text-ok')}
+        <button class="btn btn-secondary btn-sm" onclick="sendNumbersToWheel([${blueNums.join(',')}, 38, 44])">블루오션 10수로 축약 휠 보내기</button>
+      </div>
+      <div class="card-sub">
+        <div style="font-size:12px;font-weight:700;color:var(--danger);margin-bottom:8px">레드오션 TOP 8 (한국인 수동 구매가 가장 몰리는 번호 — 회피 권장)</div>
+        ${renderBallStrip(emp.topRed, 'text-danger')}
+        <div style="font-size:11px;color:var(--text-muted)">1~12월 생일·행운수(7·8)·쌍둥이수(33) 편중으로 당첨 시 상금 분할이 커집니다.</div>
+      </div>
+    </div>
+  `;
 }
 
 function renderGapView(mode, btn) {
