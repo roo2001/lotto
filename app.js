@@ -1755,10 +1755,27 @@ async function syncLatestFromApi() {
   if (btn) { btn.disabled = true; btn.textContent = '동기화 중...'; }
   setSyncStatus('loading', '최신 회차 확인 중...');
 
-  const est = estimateLatestDraw();
-  const curMax = state.context ? state.context.latestDrawNo : 0;
   let added = 0;
+  // 1차: 서버(GitHub Pages / 로컬)의 최신 draws.json을 캐시 무시하고 재조회
+  try {
+    const res = await fetch('./draws.json?t=' + Date.now(), { cache: 'no-store' });
+    if (res.ok) {
+      const json = await res.json();
+      Object.entries(json.draws || {}).forEach(([k, v]) => {
+        const numK = Number(k);
+        if (v && v.nums && v.nums.length === 6) {
+          if (!state.drawsMap[numK]) added++;
+          state.drawsMap[numK] = v;
+        }
+      });
+    }
+  } catch (e) {
+    console.warn('draws.json refresh failed', e);
+  }
 
+  // 2차: 여전히 미반영 회차가 있으면 외부 API 폴백 시도
+  const est = estimateLatestDraw();
+  const curMax = Math.max(0, ...Object.keys(state.drawsMap).map(Number));
   for (let drwNo = curMax + 1; drwNo <= est; drwNo++) {
     const rec = await fetchSingleFromApi(drwNo);
     if (!rec) break;
@@ -1771,10 +1788,11 @@ async function syncLatestFromApi() {
     saveMeta({ lastUpdated: new Date().toISOString(), latestDraw: Math.max(...Object.keys(state.drawsMap).map(Number)) });
     rebuildStateFromMap(state.drawsMap);
     refreshAllViews();
+    autoCheckPendingTickets();
     setSyncStatus('live', `${added}회차 추가 완료 (총 ${state.drawsList.length}회)`);
-    if (log) log.innerHTML = `<div class="notice notice-ok">${added}개 최신 회차를 추가했습니다.</div>`;
+    if (log) log.innerHTML = `<div class="notice notice-ok">${added}개 최신 회차를 추가했습니다 (최신 제${state.context.latestDrawNo}회).</div>`;
   } else {
-    setSyncStatus('live', `최신 상태 (${state.drawsList.length}회차)`);
+    setSyncStatus('live', `최신 상태 (제${state.context ? state.context.latestDrawNo : 0}회)`);
     if (log) log.innerHTML = '<div class="notice">이미 최신 회차까지 반영되어 있습니다.</div>';
   }
   if (btn) { btn.disabled = false; btn.textContent = '최신 회차 동기화'; }

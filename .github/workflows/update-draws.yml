@@ -2,8 +2,9 @@ name: Weekly Lotto Data Update
 
 on:
   schedule:
-    # 매주 토요일 21:00 KST (12:00 UTC) - 추첨 후 약 1시간 뒤
+    # 매주 토요일 21:00 KST (12:00 UTC) + 일요일 09:00 KST (00:00 UTC) 재시도
     - cron: '0 12 * * 6'
+    - cron: '0 0 * * 0'
   workflow_dispatch:  # 수동 실행도 가능
 
 jobs:

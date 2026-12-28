@@ -1,7 +1,7 @@
 """
 GitHub Actions 및 로컬 공용 로또 6/45 전체 회차 자동 업데이트 스크립트
-- 1차 소스: smok95.github.io/lotto/results/all.json (1회차~최신 전체 실측 데이터)
-- 2차 보충: smok95 개별 회차 JSON -> 동행복권 공식 API 폴백
+- 1차 소스 (최신 회차): 동행복권 신규 공식 JSON API (lt645/selectPstLt645Info.do) — 1등 수·당첨금·총판매액·수동당첨수 포함
+- 2차 소스 (전체 이력 보충): smok95.github.io/lotto/results/all.json 및 개별 JSON
 - 저장 형식: draws.json (1회차부터 최신 회차까지 중복 없이 압축 저장)
 """
 import json
@@ -11,15 +11,48 @@ from datetime import datetime, timezone
 from pathlib import Path
 import requests
 
+DHLOTTERY_NEW_URL = "https://www.dhlottery.co.kr/lt645/selectPstLt645Info.do"
 SMOK_ALL_URL = "https://smok95.github.io/lotto/results/all.json"
 SMOK_ONE_URL = "https://smok95.github.io/lotto/results/{drw_no}.json"
-DHLOTTERY_URL = "https://www.dhlottery.co.kr/common.do?method=getLottoNumber&drwNo={drw_no}"
-HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; LottoProUpdater/4.0)"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Referer": "https://www.dhlottery.co.kr/lt645/result",
+}
 
 
 def estimate_latest():
     start = datetime(2002, 12, 7)
     return math.floor((datetime.now() - start).days / 7) + 1
+
+
+def normalize_dhlottery_new(item):
+    if not item or not item.get("ltEpsd"):
+        return None
+    try:
+        nums = sorted(int(item[f"tm{i}WnNo"]) for i in range(1, 7))
+        if len(nums) != 6 or any(n < 1 or n > 45 for n in nums):
+            return None
+        ymd = str(item.get("ltRflYmd", "")).strip()
+        date_str = f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:8]}" if len(ymd) == 8 and ymd.isdigit() else ymd[:10]
+        rec = {
+            "drwNo": int(item["ltEpsd"]),
+            "date": date_str,
+            "nums": nums,
+            "bonus": int(item.get("bnsWnNo", 0)),
+        }
+        if item.get("rnk1WnNope") is not None:
+            rec["w1"] = int(item["rnk1WnNope"])
+        if item.get("rnk1WnAmt") is not None:
+            rec["p1"] = int(item["rnk1WnAmt"])
+        sales = item.get("wholEpsdSumNtslAmt") or item.get("rlvtEpsdSumNtslAmt")
+        if sales:
+            rec["sales"] = int(sales)
+        if item.get("winType2") is not None:
+            rec["m1"] = int(item["winType2"])
+        return rec
+    except Exception:
+        return None
 
 
 def normalize_smok(d):
@@ -66,36 +99,33 @@ def fetch_smok_all():
     return {}
 
 
+def fetch_dhlottery_new(drw_no=None):
+    """동행복권 신규 공식 JSON API 조회 (drw_no 생략 시 최신 회차 반환)"""
+    try:
+        params = {"srchLtEpsd": drw_no} if drw_no else {}
+        r = requests.get(DHLOTTERY_NEW_URL, params=params, headers=HEADERS, timeout=12)
+        if r.status_code == 200:
+            payload = r.json()
+            rows = (payload.get("data") or {}).get("list") or []
+            if rows:
+                return normalize_dhlottery_new(rows[0])
+    except Exception as e:
+        print(f"[WARN] 동행복권 신규 API 조회 실패({drw_no}): {e}")
+    return None
+
+
 def fetch_single_draw(drw_no):
-    # 1차: smok95 개별 JSON
+    # 1차: 동행복권 신규 공식 JSON API
+    rec = fetch_dhlottery_new(drw_no)
+    if rec and rec["drwNo"] == drw_no:
+        return rec
+
+    # 2차: smok95 개별 JSON 폴백
     try:
         r = requests.get(SMOK_ONE_URL.format(drw_no=drw_no), headers=HEADERS, timeout=8)
         if r.status_code == 200:
             rec = normalize_smok(r.json())
             if rec:
-                return rec
-    except Exception:
-        pass
-
-    # 2차: 동행복권 공식 API 폴백
-    try:
-        r = requests.get(DHLOTTERY_URL.format(drw_no=drw_no), headers=HEADERS, timeout=8)
-        if r.status_code == 200:
-            d = r.json()
-            if d.get("returnValue") == "success":
-                nums = sorted(int(d[f"drwtNo{i}"]) for i in range(1, 7))
-                rec = {
-                    "drwNo": int(d["drwNo"]),
-                    "date": str(d["drwNoDate"]),
-                    "nums": nums,
-                    "bonus": int(d["bnusNo"]),
-                }
-                if d.get("firstPrzwnerCo") is not None:
-                    rec["w1"] = int(d["firstPrzwnerCo"])
-                if d.get("firstWinamnt") is not None:
-                    rec["p1"] = int(d["firstWinamnt"])
-                if d.get("totSellamnt"):
-                    rec["sales"] = int(d["totSellamnt"])
                 return rec
     except Exception:
         pass
@@ -119,22 +149,40 @@ def main():
     before_count = len(draws)
     before_max = max(draws.keys()) if draws else 0
 
-    # 1단계: smok95 전체 회차 일괄 동기화 (1회차 ~ 최신)
-    bulk = fetch_smok_all()
-    if bulk:
-        draws.update(bulk)
-        print(f"[OK] smok95 all.json 로드: {len(bulk)}개 회차 (최신 {max(bulk.keys())}회)")
+    # 1단계: 로컬 이력이 비었거나 1000회 미만일 때만 smok95 전체 보충 (기존 보강 필드 보존)
+    if before_count < 1000:
+        bulk = fetch_smok_all()
+        for k, v in bulk.items():
+            draws.setdefault(k, v)
+        if bulk:
+            print(f"[OK] smok95 all.json 로드: {len(bulk)}개 회차")
 
-    # 2단계: 추정 최신 회차까지 누락분 개별 보충
-    est_latest = estimate_latest()
+    # 2단계: 동행복권 공식 API로 실제 최신 회차 확인
+    latest_official = fetch_dhlottery_new(None)
+    target_latest = max(
+        estimate_latest(),
+        latest_official["drwNo"] if latest_official else 0,
+    )
+    if latest_official and latest_official["drwNo"] not in draws:
+        draws[latest_official["drwNo"]] = latest_official
+        print(
+            f"[OK] 동행복권 최신 {latest_official['drwNo']}회 ({latest_official['date']}): "
+            f"{latest_official['nums']} + {latest_official['bonus']} "
+            f"(1등 {latest_official.get('w1')}명, 수동 {latest_official.get('m1')}명)"
+        )
+
+    # 3단계: 누락된 중간~최신 회차 개별 보충
     cur_max = max(draws.keys()) if draws else 0
     extra_added = 0
-    for drw_no in range(cur_max + 1, est_latest + 1):
+    for drw_no in range(before_max + 1, target_latest + 1):
+        if drw_no in draws:
+            extra_added += 1
+            continue
         rec = fetch_single_draw(drw_no)
         if rec:
             draws[drw_no] = rec
             extra_added += 1
-            print(f"[OK] 개별 보충 {drw_no}회 ({rec['date']}): {rec['nums']}")
+            print(f"[OK] 개별 보충 {drw_no}회 ({rec['date']}): {rec['nums']} + {rec['bonus']}")
         else:
             print(f"[SKIP] {drw_no}회 아직 미공개 또는 조회 실패")
         time.sleep(0.3)
@@ -162,7 +210,7 @@ def main():
     size_kb = draws_path.stat().st_size / 1024
     print(
         f"[DONE] 저장 완료: {sorted_keys[0]}~{sorted_keys[-1]}회 "
-        f"(총 {len(sorted_keys)}개, 기존 {before_count}개/최신 {before_max}회 -> +{extra_added}개 보충, {size_kb:.1f} KB)"
+        f"(총 {len(sorted_keys)}개, 기존 {before_count}개/최신 {before_max}회 -> +{extra_added}개 반영, {size_kb:.1f} KB)"
     )
 
 
