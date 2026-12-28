@@ -118,6 +118,8 @@
 
   <!-- 탭 1: 스마트 생성 -->
   <section class="panel" id="p1">
+    <div id="latestDrawBriefCard" class="card" style="margin-bottom:16px"></div>
+
     <div class="card">
       <div class="card-header">
         <div>
@@ -137,7 +139,7 @@
     <div class="card">
       <div class="card-header">
         <div>
-          <div class="card-title">수학 최적화 실전 원클릭 프리셋 (1,241회차 실측 기반)</div>
+          <div class="card-title">수학 최적화 실전 원클릭 프리셋 (최신 실측 누적 자동 반영)</div>
           <div class="card-meta">적중 빈도 이론 최대치(0-Overlap)와 단독 1등 실수령액 극대화(실측 군집 회피)를 목적별로 즉시 적용합니다.</div>
         </div>
         <span class="badge badge-ok">안 1 + 안 2 통합 엔진</span>
@@ -214,6 +216,15 @@
             <option value="6">AC 6 이상</option>
             <option value="7" selected>AC 7 이상 (권장)</option>
             <option value="8">AC 8 이상</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="genMaxCarryover">직전 회차 이월수 제한</label>
+          <select id="genMaxCarryover" class="select" onchange="renderLatestDrawBriefing()">
+            <option value="0">0개 (직전 회차 완전 제외)</option>
+            <option value="1">1개 이하 (엄격 차단)</option>
+            <option value="2" selected>2개 이하 (직전 주 모방 차단 · 권장)</option>
+            <option value="6">제한 없음</option>
           </select>
         </div>
       </div>
@@ -540,8 +551,8 @@
 
 </main>
 
-<script src="engine.js?v=43"></script>
-<script src="wheels.js?v=43"></script>
-<script src="app.js?v=44"></script>
+<script src="engine.js?v=45"></script>
+<script src="wheels.js?v=45"></script>
+<script src="app.js?v=45"></script>
 </body>
 </html>

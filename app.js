@@ -357,7 +357,8 @@ function applyMathPreset(kind) {
     document.getElementById('genMinPattern').value = '0';
     document.getElementById('genMinEv').value = '70';
     document.getElementById('genAcMin').value = '6';
-    state.genOptimizeBanner = '<strong>5게임 완전분산(30수 · 0-Overlap) + 실측 EV 적용:</strong> 게임 간 중복을 0으로 차단해 매주 5등↑ 최소 1건 적중률 이론 최대치(11.87%)를 달성하고, 1,241회차 실측 몰림이 적은 번호를 우선 배치했습니다.';
+    const empCnt = (state.context && state.context.empirical && state.context.empirical.count) ? state.context.empirical.count.toLocaleString() : '1,242';
+    state.genOptimizeBanner = `<strong>5게임 완전분산(30수 · 0-Overlap) + 실측 EV 적용:</strong> 게임 간 중복을 0으로 차단해 매주 5등↑ 최소 1건 적중률 이론 최대치(11.87%)를 달성하고, ${empCnt}회차 실측 몰림이 적은 번호를 우선 배치했습니다.`;
   } else if (kind === 'disjoint7') {
     document.getElementById('genStrategy').value = 'zero_overlap_ev';
     document.getElementById('genCount').value = '7';
@@ -373,7 +374,8 @@ function applyMathPreset(kind) {
     document.getElementById('genMinPattern').value = '0';
     document.getElementById('genMinEv').value = '80';
     document.getElementById('genAcMin').value = '6';
-    state.genOptimizeBanner = '<strong>순수 블루오션 EV(단독 1등 특화) 적용:</strong> 1,241회차 실측 평균 당첨금 31~34억 구간(합계 165+, 32~45번 3~4개, 한국인 레드오션 인기수 회피)에 집중 선별했습니다.';
+    const empCnt = (state.context && state.context.empirical && state.context.empirical.count) ? state.context.empirical.count.toLocaleString() : '1,242';
+    state.genOptimizeBanner = `<strong>순수 블루오션 EV(단독 1등 특화) 적용:</strong> ${empCnt}회차 실측 평균 당첨금 31~34억 구간(합계 165+, 32~45번 3~4개, 한국인 레드오션 인기수 회피)에 집중 선별했습니다.`;
   }
   updateStrategyHelp();
   handleGeneratePortfolio(true);
@@ -382,6 +384,7 @@ function applyMathPreset(kind) {
 
 function handleGeneratePortfolio(fromWeeklyOptimizer = false) {
   if (!fromWeeklyOptimizer) state.genOptimizeBanner = '';
+  const carryRaw = Number(document.getElementById('genMaxCarryover')?.value ?? 2);
   const opts = {
     strategy: document.getElementById('genStrategy').value,
     gameCount: Number(document.getElementById('genCount').value),
@@ -389,6 +392,7 @@ function handleGeneratePortfolio(fromWeeklyOptimizer = false) {
     minPatternScore: Number(document.getElementById('genMinPattern').value),
     minEvScore: Number(document.getElementById('genMinEv').value),
     acMin: Number(document.getElementById('genAcMin').value),
+    maxCarryover: carryRaw < 6 ? carryRaw : null,
     excludePastWin: document.getElementById('genExcludePast').checked,
     excludePast5Match: document.getElementById('genExcludePast5').checked,
     balancedOE: document.getElementById('genBalancedOE').checked,
@@ -1854,9 +1858,87 @@ function renderDataPanel() {
   }
 }
 
+function renderLatestDrawBriefing() {
+  const el = document.getElementById('latestDrawBriefCard');
+  if (!el || !state.drawsList.length || !LottoEngine.analyzeLatestDrawForNext) return;
+  const b = LottoEngine.analyzeLatestDrawForNext(state.drawsList, state.context);
+  if (!b) return;
+
+  const badgeCls = b.crowdingLevel === 'ok' ? 'badge-ok' : (b.crowdingLevel === 'warn' ? 'badge-warn' : 'badge-accent');
+  const w1Text = b.w1 != null
+    ? `${b.w1}명${b.m1 != null ? ` (수동 ${b.m1}명)` : ''}`
+    : '미집계';
+  const p1Text = b.p1 != null ? `${(b.p1 / 1e8).toFixed(1)}억` : '-';
+  const crowdText = b.crowdingRatio != null
+    ? `${b.crowdingRatio}배 (기대 ${b.expectedW1}명 대비)`
+    : '-';
+  const blueHtml = b.topBlue.map(x => renderBall(x.n, true)).join('');
+  const maxCarryEl = document.getElementById('genMaxCarryover');
+  const maxCarryVal = maxCarryEl ? Number(maxCarryEl.value) : 2;
+  const carryLabel = maxCarryVal >= 6 ? '제한 없음' : `최대 ${maxCarryVal}개 이하 차단`;
+
+  el.innerHTML = `
+    <div class="card-header">
+      <div>
+        <div class="card-title">직전 제${b.latestDrawNo}회 실측 진단 → 제${b.nextDrawNo}회 생성 자동 반영</div>
+        <div class="card-meta">${b.date} 추첨 결과 및 실측 ${b.empiricalCount.toLocaleString()}회차 몰림 모델이 다음 주 생성 엔진에 즉시 적용됩니다.</div>
+      </div>
+      <span class="badge ${badgeCls}">${b.crowdingLabel}</span>
+    </div>
+
+    <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;padding:10px 12px;background:rgba(255,255,255,0.025);border:1px solid var(--border);border-radius:8px">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <span style="font-size:12px;color:var(--text-muted);font-weight:600">제${b.latestDrawNo}회</span>
+        ${renderBalls(b.nums, true)}
+        <span style="font-size:11px;color:var(--text-muted)">+</span>
+        ${renderBall(b.bonus, true)}
+      </div>
+      <div style="font-size:12px;color:var(--text-sub)">${b.summaryNote}</div>
+    </div>
+
+    <div class="grid-4" style="margin-bottom:12px">
+      <div class="stat-box">
+        <div class="stat-label">합계 · 31초과</div>
+        <div class="stat-value" style="font-size:16px">${b.sum} · ${b.over31}개</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">1등 당첨자 · 당첨금</div>
+        <div class="stat-value" style="font-size:15px">${w1Text} / ${p1Text}</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">1등 몰림배수</div>
+        <div class="stat-value" style="font-size:15px">${crowdText}</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">이월수 제어 (전 전략)</div>
+        <div class="stat-value text-ok" style="font-size:15px">${carryLabel}</div>
+      </div>
+    </div>
+
+    <div class="notice" style="margin-bottom:12px">
+      <div style="font-weight:600;margin-bottom:6px">제${b.nextDrawNo}회 생성 시 자동 반영 중인 3가지 기준</div>
+      <ul style="margin:0 0 8px 18px;padding:0;line-height:1.7;font-size:12.5px">
+        <li><strong>직전 주 모방 몰림 차단:</strong> 제${b.latestDrawNo}회 번호(${b.nums.join(', ')})가 한 게임에 과다 이월되지 않도록 0-Overlap·블루오션 EV 포함 전 전략에 <strong>${carryLabel}</strong> 적용</li>
+        <li><strong>최신 실측 몰림 회귀 반영:</strong> 제1~${b.latestDrawNo}회 누적 데이터 기반 저몰림(블루오션) TOP 8 번호 우선 가중</li>
+        <li><strong>과거 1등 중복 차단:</strong> 제${b.latestDrawNo}회 포함 역대 ${state.drawsList.length.toLocaleString()}개 1등 조합과 동일·5개 일치 자동 제외</li>
+      </ul>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <span style="font-size:11.5px;color:var(--text-muted);font-weight:600">최신 블루오션 TOP 8:</span>
+        ${blueHtml}
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn btn-primary btn-sm" onclick="applyMathPreset('disjoint5')">제${b.nextDrawNo}회 0-Overlap 5게임 바로 생성</button>
+      <button class="btn btn-secondary btn-sm" onclick="applyMathPreset('blueocean')">제${b.nextDrawNo}회 순수 블루오션 EV 생성</button>
+    </div>
+  `;
+}
+
 function refreshAllViews() {
   renderFairnessView(0);
   renderHotColdView('hot');
+  renderLatestDrawBriefing();
   renderDeepAnalytics();
   renderTicketsView();
   renderDataPanel();

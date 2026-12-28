@@ -627,9 +627,11 @@
 
         // 순수 블루오션 EV는 레드오션 합계(100~175) 페널티를 무시하고 고합계/저몰림을 우대
         let fltOk = true;
+        const carryoverOk = (opts.maxCarryover == null || evRes.carryover <= opts.maxCarryover);
         if (strategy === 'empirical_blue') {
           fltOk = (!opts.excludePastWin || !evRes.ev.exactHistMatch)
             && (!opts.excludePast5Match || !hasPast5PlusMatch(evRes.nums, context.pastWinList))
+            && carryoverOk
             && evRes.evScore >= (opts.minEvScore != null ? opts.minEvScore : 80)
             && evRes.ac >= (opts.acMin != null ? opts.acMin : 6)
             && evRes.ev.over31 >= 3
@@ -637,6 +639,7 @@
             && evRes.crowdingMultiplier <= 0.93;
         } else if (strategy === 'zero_overlap_ev') {
           fltOk = (!opts.excludePastWin || !evRes.ev.exactHistMatch)
+            && carryoverOk
             && evRes.evScore >= Math.min(75, opts.minEvScore != null ? opts.minEvScore : 75)
             && evRes.ac >= Math.min(6, opts.acMin != null ? opts.acMin : 6);
         } else if (strategy !== 'random') {
@@ -1125,6 +1128,66 @@
     return matches;
   }
 
+  // 직전 최신 회차 실측 분석 → 다음 회차 번호 생성 반영 브리핑
+  function analyzeLatestDrawForNext(draws, existingCtx) {
+    if (!draws || !draws.length) return null;
+    const ctx = existingCtx || buildContext(draws);
+    const latest = draws[draws.length - 1];
+    const nums = [...latest.nums].map(Number).sort((a, b) => a - b);
+    const sum = nums.reduce((a, b) => a + b, 0);
+    const over31 = nums.filter(n => n > 31).length;
+    let consecutive = 0;
+    for (let i = 1; i < nums.length; i++) {
+      if (nums[i] === nums[i - 1] + 1) consecutive++;
+    }
+    const w1 = latest.w1 != null ? Number(latest.w1) : null;
+    const p1 = latest.p1 != null ? Number(latest.p1) : null;
+    const m1 = latest.m1 != null ? Number(latest.m1) : null;
+    const sales = latest.sales != null ? Number(latest.sales) : null;
+    const expectedW1 = sales && sales > 0 ? (sales / 1000) / 8145060 : null;
+    const crowdingRatio = (w1 != null && expectedW1 && expectedW1 > 0)
+      ? Number((w1 / expectedW1).toFixed(2))
+      : null;
+
+    let crowdingLabel = '보통 구간';
+    let crowdingLevel = 'accent';
+    if (crowdingRatio != null) {
+      if (crowdingRatio >= 1.15) { crowdingLabel = '인기 번호 몰림 (분할 큼)'; crowdingLevel = 'warn'; }
+      else if (crowdingRatio <= 0.85) { crowdingLabel = '저몰림 블루오션 (고배당)'; crowdingLevel = 'ok'; }
+    }
+
+    const notes = [];
+    if (over31 <= 1) notes.push(`31초과 번호가 ${over31}개뿐인 생일(1~31) 편중 조합`);
+    else if (over31 >= 3) notes.push(`31초과 고번호 ${over31}개 포함 블루오션형 조합`);
+    if (sum < 125) notes.push(`저합계(${sum}) 구간`);
+    else if (sum > 165) notes.push(`고합계(${sum}) 구간`);
+    if (consecutive >= 1) notes.push(`연속번호 ${consecutive}쌍 출현`);
+
+    const emp = ctx.empirical || { count: 0, topBlue: [], topRed: [] };
+    return {
+      latestDrawNo: latest.drwNo,
+      nextDrawNo: latest.drwNo + 1,
+      date: latest.date || '',
+      nums,
+      bonus: Number(latest.bonus || 0),
+      sum,
+      over31,
+      consecutive,
+      w1,
+      p1,
+      m1,
+      sales,
+      expectedW1: expectedW1 != null ? Number(expectedW1.toFixed(1)) : null,
+      crowdingRatio,
+      crowdingLabel,
+      crowdingLevel,
+      summaryNote: notes.length ? notes.join(' · ') : `균형 합계(${sum}) · 31초과 ${over31}개 구간`,
+      empiricalCount: emp.count || 0,
+      topBlue: (emp.topBlue || []).slice(0, 8),
+      topRed: (emp.topRed || []).slice(0, 5)
+    };
+  }
+
   return {
     toOmrCoord,
     createRng,
@@ -1135,6 +1198,7 @@
     evaluateAntiCrowding,
     analyzeEmpiricalCrowding,
     estimateCrowdingMultiplier,
+    analyzeLatestDrawForNext,
     evaluateCombo,
     buildContext,
     passesFilter,
